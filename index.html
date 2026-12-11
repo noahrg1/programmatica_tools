@@ -347,6 +347,7 @@
     <button class="tab-btn"         onclick="showTab('csv-join',this)"><i data-lucide="list"></i> List to CSV</button>
     <button class="tab-btn"         onclick="showTab('img-crop',this)"><i data-lucide="crop"></i> Image Cropper</button>
     <button class="tab-btn"         onclick="showTab('ad-creative',this)"><i data-lucide="sparkles"></i> Ad Creatives</button>
+    <button class="tab-btn"         onclick="showTab('email-hash',this)"><i data-lucide="hash"></i> Email Hasher</button>
     <button class="tab-btn"         onclick="showTab('studio-brief',this)"><i data-lucide="package"></i> Studio Brief</button>
   </div>
 </div>
@@ -935,6 +936,51 @@
           </div>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- ══════════════════════════════════
+       TAB 13 · EMAIL HASHER (SHA-256)
+  ══════════════════════════════════ -->
+  <div class="tab-panel" id="tab-email-hash">
+    <p style="font-size:0.85rem;color:var(--muted);margin-bottom:14px">Paste emails or drop a CSV / Excel file. Each email is trimmed, lowercased, deduplicated and hashed with SHA-256, ready for Customer Match or Meta custom audience uploads.</p>
+
+    <div class="drop-zone" id="eh-dz" style="position:relative;padding:22px 20px">
+      <input type="file" id="eh-input" accept=".csv,.txt,.xlsx,.xls" multiple style="position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%">
+      <div class="dz-label">Drop CSV, TXT or Excel files here</div>
+      <div class="dz-sub">or click to browse · emails are pulled from every column</div>
+    </div>
+
+    <textarea class="ad-ta" id="eh-text" placeholder="jane@example.com&#10;sam@example.co.nz&#10;..." oninput="ehCount()" style="margin-top:12px;min-height:160px;font-family:'SF Mono','Fira Code',monospace;font-size:0.85rem"></textarea>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">
+      <span id="eh-count" style="font-size:0.78rem;color:var(--muted)">0 emails</span>
+      <button class="ghost-btn" onclick="ehClear()" style="width:auto;padding:6px 14px;margin-top:0">Clear</button>
+    </div>
+
+    <div class="settings" style="margin-top:16px">
+      <span class="s-label">Output filename</span>
+      <div style="display:flex;gap:8px;align-items:center">
+        <input id="eh-fname" type="text" value="hashed-emails" placeholder="hashed-emails"
+          style="flex:1;background:var(--bg);border:1px solid var(--border);border-radius:8px;color:var(--fg);font-family:inherit;font-size:0.88rem;padding:9px 12px;outline:none;transition:border-color 0.15s"
+          onfocus="this.style.borderColor='var(--accent)'" onblur="this.style.borderColor='var(--border)'">
+        <span style="font-size:0.85rem;color:var(--muted);white-space:nowrap">.csv</span>
+      </div>
+    </div>
+
+    <button class="action-btn" id="eh-btn" onclick="ehHash()" disabled>Hash emails</button>
+    <div id="eh-status" style="display:none;margin-top:14px;text-align:center">
+      <div class="prog-bg" style="margin-bottom:8px"><div class="prog-bar" id="eh-bar" style="width:0%"></div></div>
+      <span id="eh-lbl" style="font-size:0.82rem;color:var(--muted)"></span>
+    </div>
+
+    <div id="eh-out-wrap" style="display:none;margin-top:16px">
+      <span class="s-label" id="eh-out-label">Hashed emails</span>
+      <div id="eh-out" style="background:var(--bg);border:1px solid var(--border);border-radius:9px;padding:12px 14px;font-size:0.78rem;font-family:'SF Mono','Fira Code',monospace;color:var(--fg);word-break:break-all;line-height:1.6;max-height:180px;overflow-y:auto;white-space:pre"></div>
+      <div style="display:flex;gap:8px;margin-top:10px">
+        <button class="action-btn" id="eh-copy-btn" onclick="ehCopy()" style="margin-top:0">Copy hashes</button>
+        <button class="action-btn" onclick="ehDownload()" style="margin-top:0">Download CSV</button>
+      </div>
+      <p class="hint">The CSV has a single <b>Email</b> column. SHA-256 is one-way, so the original emails can't be recovered from the output.</p>
     </div>
   </div>
 
@@ -2622,6 +2668,125 @@ function acgDownload(canvas, fmt) {
   a.download = slug+'-'+fmt.w+'x'+fmt.h+'.png';
   a.href = dlCanvas.toDataURL('image/png');
   a.click();
+}
+
+// ─────────────────────────────────────
+// TAB 13 · EMAIL HASHER (SHA-256)
+// ─────────────────────────────────────
+
+const EH_RE = /[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
+let ehHashes = [];
+
+(function () {
+  const dz = document.getElementById('eh-dz');
+  const input = document.getElementById('eh-input');
+  dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('drag-over'); });
+  dz.addEventListener('dragleave', () => dz.classList.remove('drag-over'));
+  dz.addEventListener('drop', e => {
+    e.preventDefault(); dz.classList.remove('drag-over');
+    ehLoadFiles(Array.from(e.dataTransfer.files));
+  });
+  input.addEventListener('change', e => {
+    ehLoadFiles(Array.from(e.target.files));
+    input.value = '';
+  });
+})();
+
+async function ehLoadFiles(files) {
+  const found = [];
+  for (const f of files) {
+    try {
+      if (/\.xlsx?$/i.test(f.name)) {
+        const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' });
+        wb.SheetNames.forEach(n => found.push(...(XLSX.utils.sheet_to_csv(wb.Sheets[n]).match(EH_RE) || [])));
+      } else {
+        found.push(...((await f.text()).match(EH_RE) || []));
+      }
+    } catch (e) {
+      console.warn('Could not read ' + f.name, e);
+    }
+  }
+  const ta = document.getElementById('eh-text');
+  const existing = ta.value.trim();
+  ta.value = (existing ? existing + '\n' : '') + found.join('\n');
+  ehCount();
+}
+
+function ehParse() {
+  const raw = document.getElementById('eh-text').value.match(EH_RE) || [];
+  const seen = new Set();
+  const unique = [];
+  raw.forEach(e => {
+    const n = e.trim().toLowerCase();
+    if (!seen.has(n)) { seen.add(n); unique.push(n); }
+  });
+  return { unique, dupes: raw.length - unique.length };
+}
+
+function ehCount() {
+  const { unique, dupes } = ehParse();
+  let txt = unique.length.toLocaleString() + (unique.length === 1 ? ' email' : ' emails');
+  if (dupes) txt += ' · ' + dupes.toLocaleString() + (dupes === 1 ? ' duplicate' : ' duplicates') + ' removed';
+  document.getElementById('eh-count').textContent = txt;
+  document.getElementById('eh-btn').disabled = unique.length === 0;
+  document.getElementById('eh-out-wrap').style.display = 'none';
+  ehHashes = [];
+}
+
+function ehClear() {
+  document.getElementById('eh-text').value = '';
+  ehCount();
+}
+
+async function ehSha256(str) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
+  return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function ehHash() {
+  if (!window.crypto || !crypto.subtle) {
+    alert('Hashing needs a secure page. Open the tools site over https (or localhost) and try again.');
+    return;
+  }
+  const { unique } = ehParse();
+  if (!unique.length) return;
+  const btn = document.getElementById('eh-btn');
+  const status = document.getElementById('eh-status');
+  btn.disabled = true; btn.textContent = 'Hashing…';
+  status.style.display = 'block';
+  document.getElementById('eh-out-wrap').style.display = 'none';
+
+  const out = [];
+  const CHUNK = 2000;
+  for (let i = 0; i < unique.length; i += CHUNK) {
+    out.push(...await Promise.all(unique.slice(i, i + CHUNK).map(ehSha256)));
+    const done = Math.min(i + CHUNK, unique.length);
+    setProg('eh-bar', 'eh-lbl', Math.round(done / unique.length * 100), `Hashed ${done.toLocaleString()} of ${unique.length.toLocaleString()}`);
+  }
+  ehHashes = out;
+
+  const preview = out.slice(0, 200).join('\n') + (out.length > 200 ? `\n… and ${(out.length - 200).toLocaleString()} more` : '');
+  document.getElementById('eh-out').textContent = preview;
+  document.getElementById('eh-out-label').textContent = out.length.toLocaleString() + ' hashed emails';
+  document.getElementById('eh-out-wrap').style.display = 'block';
+  status.style.display = 'none';
+  btn.disabled = false; btn.textContent = 'Hash emails';
+}
+
+function ehCopy() {
+  if (!ehHashes.length) return;
+  navigator.clipboard.writeText(ehHashes.join('\n')).then(() => {
+    const btn = document.getElementById('eh-copy-btn');
+    btn.textContent = '✓ Copied';
+    btn.style.background = 'var(--green)';
+    setTimeout(() => { btn.textContent = 'Copy hashes'; btn.style.background = ''; }, 2000);
+  });
+}
+
+function ehDownload() {
+  if (!ehHashes.length) return;
+  const blob = new Blob(['Email\n' + ehHashes.join('\n')], { type: 'text/csv' });
+  triggerDownload(blob, (document.getElementById('eh-fname').value.trim() || 'hashed-emails') + '.csv');
 }
 
 // ─────────────────────────────────────
